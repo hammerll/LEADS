@@ -7,7 +7,6 @@ and inference source code.
 ## Code structure
 
 - `dynamic-network-architectures/dynamic_network_architectures/architectures/LEADS.py`: main network.
-- `mynetwork_align_alltext_noseg.py` in the same directory: compatibility alias for the previous network module name.
 - `dynamic-network-architectures/dynamic_network_architectures/building_blocks/`: image and text encoders, decoder, and cross-modal attention.
 - `nnunetv2/training/dataloading/data_loader_3d.py`: image/report loading, report structuring, and tokenization.
 - `nnunetv2/training/nnUNetTrainer/nnUNetTrainer.py`: training and validation.
