@@ -281,10 +281,6 @@ class TextContextEncoder(nn.Module):
         if context is not None:
             P, N2, C = context.shape
 
-            eos_indx = text.argmax(dim=-1) + N2
-            eos_indx = eos_indx.reshape(1, B).expand(P, B).reshape(-1)
-
-
             x_text_reshaped = x_text.reshape(1, B, N1, C)
             x_text = x_text_reshaped.expand(P, B, N1, C)
             context = context.reshape(P, 1, N2, C).expand(P, B, N2, C)
@@ -294,7 +290,6 @@ class TextContextEncoder(nn.Module):
 
         else:
             P = 1
-            eos_indx = text.argmax(dim=-1)
             x = x_text
 
         if self.llm:
@@ -319,10 +314,12 @@ class TextContextEncoder(nn.Module):
             x = self.transformer.norm(x)
 
 
-            x = x[torch.arange(x.shape[0]), eos_indx]
+            return rearrange(x, '(p b) n c -> b (p n) c', b=B, p=P)
 
         else:
-
+            eos_indx = text.argmax(dim=-1)
+            if context is not None:
+                eos_indx = (eos_indx + N2).reshape(1, B).expand(P, B).reshape(-1)
             x = x + self.positional_embedding
             x = x.permute(1, 0, 2)
             x = self.transformer(x)

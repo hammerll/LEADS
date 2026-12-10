@@ -381,12 +381,11 @@ class nnUNetPredictor(object):
                 filename = os.path.basename(input_file_path)
                 case_id = filename.split('_')[0]     
                 print("Case ID:", case_id)
-                SEG_TOKEN = "<SEG>" 
 
 
                 raw_report = self.report_mapping.get(case_id, "")
 
-                report_text = self._build_text_from_report(raw_report, fields_to_use, seg_token=SEG_TOKEN)
+                report_text = self._build_text_from_report(raw_report, fields_to_use)
                 print("Report Text (rebuilt):", report_text)
 
                 data = preprocessed['data']
@@ -561,7 +560,7 @@ class nnUNetPredictor(object):
 
     from typing import Optional, Sequence, Dict, Any
 
-    def _build_text_from_report(self, raw_text: str, fields_to_use: list, seg_token: str = "<SEG>") -> str:
+    def _build_text_from_report(self, raw_text: str, fields_to_use: list) -> str:
         """
         Unified text reconstruction logic for training / validation / inference.
 
@@ -576,7 +575,6 @@ class nnUNetPredictor(object):
             * ["n_stage"]                -> Stage: N1
             * ["t_stage", "n_stage"]     -> Stage: cT4, N1
             * ["stage"]                  -> Stage: cT4, N1
-        - Append <SEG> at the end
         - Fall back to raw_text if parsing fails or no valid field is selected
         """
         rebuilt = None
@@ -635,7 +633,7 @@ class nnUNetPredictor(object):
         if rebuilt is None or rebuilt.strip() == "":
             rebuilt = raw_text
 
-        return (rebuilt + f" {seg_token}").strip()
+        return rebuilt.strip()
 
 
     def _parse_report(self, rpt: str):

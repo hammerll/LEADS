@@ -44,8 +44,7 @@ class PlainConvUNet(nn.Module):
         """
         PlainConvUNet with text-image interaction in encoder stages >= align_from_stage.
 
-        In this reviewer variant, tokens strictly before <SEG> are used for interaction,
-        and <SEG> itself is excluded.
+        Non-padding text tokens and learnable context participate in interaction.
         """
         super().__init__()
         self.llama_rep = llama_rep or os.environ.get("NNUNET_TEXT_MODEL_PATH")
@@ -148,25 +147,12 @@ class PlainConvUNet(nn.Module):
                 self.text_encoder.llm = True
                 self.text_encoder.transformer = llama_model
 
-                self.tokenizer._add_tokens(["<SEG>"], special_tokens=True)
-                self.text_encoder.transformer.resize_token_embeddings(len(self.tokenizer) + 1)
                 self.text_encoder.token_embedding = self.text_encoder.transformer.embed_tokens
 
-                for name, param in self.text_encoder.transformer.named_parameters():
-                    if "embed_tokens" not in name:
-                        param.requires_grad_(False)
+                for param in self.text_encoder.transformer.parameters():
+                    param.requires_grad_(False)
 
-                seg_id = self.tokenizer.convert_tokens_to_ids("<SEG>")
-                embedding_layer = self.text_encoder.token_embedding
-                embedding_layer.weight.data = embedding_layer.weight.data.float()
-
-                # Keep training signal only on the <SEG> embedding row.
-                def mask_grad(grad):
-                    mask = torch.zeros_like(grad, dtype=grad.dtype)
-                    mask[seg_id] = 1
-                    return grad * mask
-
-                embedding_layer.weight.register_hook(mask_grad)
+                self.text_encoder.token_embedding.float()
 
     def _encode_text_tokens_all(self, text_tokens, device):
         """
@@ -184,25 +170,6 @@ class PlainConvUNet(nn.Module):
             base_mask = (tok != self.tokenizer.pad_token_id).long()
         else:
             base_mask = torch.ones_like(tok, dtype=torch.long)
-
-        seg_id = None
-        try:
-            seg_id = self.tokenizer.convert_tokens_to_ids("<SEG>")
-        except Exception:
-            seg_id = None
-
-        if isinstance(seg_id, int) and seg_id >= 0:
-            seg_hits = tok == seg_id
-            has_seg = seg_hits.any(dim=1)
-            first_seg = torch.where(
-                has_seg,
-                seg_hits.float().argmax(dim=1),
-                torch.zeros(B, dtype=torch.long, device=tok.device),
-            )
-            pos = torch.arange(N1, device=tok.device).unsqueeze(0)
-            # Strictly exclude <SEG> itself from interaction.
-            seg_mask = pos < first_seg.unsqueeze(1)
-            base_mask = torch.where(has_seg.unsqueeze(1), seg_mask, base_mask.bool()).long()
 
         if self.context and self.contexts is not None:
             P, N2, C_ctx = self.contexts.shape

@@ -37,7 +37,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
         )
         self.tokenizer = tokenizer
         self.report_mapping = report_mapping
-        self.seg_token = getattr(self, 'seg_token', '<SEG>')
 
     def generate_train_batch(self):
         selected_keys = self.get_indices()
@@ -46,7 +45,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
         seg_all = np.zeros(self.seg_shape, dtype=np.int16)
         case_properties = []
         text_tokens = []
-        SEG_TOKEN = "<SEG>"
         self.report_fields = ['intent', 't_stage', 'n_stage', 'location']
 
         for j, i in enumerate(selected_keys):
@@ -57,8 +55,7 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
 
                 full_str = self._build_text_from_report(
                     raw_text,
-                    fields_to_use=self.report_fields,
-                    seg_token=SEG_TOKEN
+                    fields_to_use=self.report_fields
                 )
 
 
@@ -132,7 +129,7 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
 
         return {'data': data_all, 'target': seg_all, 'text_tokens': text_tokens, 'keys': selected_keys}
 
-    def _build_text_from_report(self, raw_text: str, fields_to_use: list, seg_token: str = "<SEG>") -> str:
+    def _build_text_from_report(self, raw_text: str, fields_to_use: list) -> str:
         """
         Unified text reconstruction logic for training / validation / inference.
 
@@ -147,7 +144,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
             * ["n_stage"]                -> Stage: N1
             * ["t_stage", "n_stage"]     -> Stage: cT4, N1
             * ["stage"]                  -> Stage: cT4, N1
-        - Append <SEG> at the end
         - Fall back to raw_text if parsing fails or no valid field is selected
         """
         rebuilt = None
@@ -206,7 +202,7 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
         if rebuilt is None or rebuilt.strip() == "":
             rebuilt = raw_text
 
-        return (rebuilt + f" {seg_token}").strip()
+        return rebuilt.strip()
 
 
     def _parse_report(self, rpt: str):

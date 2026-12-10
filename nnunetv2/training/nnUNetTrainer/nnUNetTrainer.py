@@ -1161,14 +1161,13 @@ class nnUNetTrainer(object):
 
                 self.report_mapping = self._load_reports()
                 print(f"Tokenizer is initialized: {self.tokenizer is not None}")
-                SEG_TOKEN = "<SEG>" 
                 default_fields = ['sex', 'age', 'intent','t_stage', 'n_stage', 'location', 'size']
                 self.infer_report_fields = ['intent', 't_stage', 'n_stage', 'location']
                 fields_to_use = getattr(self, 'infer_report_fields', None) or getattr(self, 'report_fields', None) or default_fields
                 raw_report = ""
                 if self.report_mapping is not None and k in self.report_mapping:
                     raw_report = self.report_mapping[k]
-                    report_text = self._build_text_from_report(raw_report, fields_to_use, seg_token=SEG_TOKEN)
+                    report_text = self._build_text_from_report(raw_report, fields_to_use)
                     print(f"Text for key {k}: '{report_text}'")
                     tokens = self.tokenizer(
                     report_text, 
@@ -1289,7 +1288,7 @@ class nnUNetTrainer(object):
 
     import re
 
-    def _build_text_from_report(self, raw_text: str, fields_to_use: list, seg_token: str = "<SEG>") -> str:
+    def _build_text_from_report(self, raw_text: str, fields_to_use: list) -> str:
         """
         Unified text reconstruction logic for training / validation / inference.
 
@@ -1304,7 +1303,6 @@ class nnUNetTrainer(object):
             * ["n_stage"]                -> Stage: N1
             * ["t_stage", "n_stage"]     -> Stage: cT4, N1
             * ["stage"]                  -> Stage: cT4, N1
-        - Append <SEG> at the end
         - Fall back to raw_text if parsing fails or no valid field is selected
         """
         rebuilt = None
@@ -1363,7 +1361,7 @@ class nnUNetTrainer(object):
         if rebuilt is None or rebuilt.strip() == "":
             rebuilt = raw_text
 
-        return (rebuilt + f" {seg_token}").strip()
+        return rebuilt.strip()
 
 
     def _parse_report(self, rpt: str):
