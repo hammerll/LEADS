@@ -1162,7 +1162,7 @@ class nnUNetTrainer(object):
                 self.report_mapping = self._load_reports()
                 print(f"Tokenizer is initialized: {self.tokenizer is not None}")
                 default_fields = ['sex', 'age', 'intent','t_stage', 'n_stage', 'location', 'size']
-                self.infer_report_fields = ['intent', 't_stage', 'n_stage', 'location']
+                self.infer_report_fields = ['sex', 'age', 'intent', 't_stage', 'n_stage', 'location', 'size']
                 fields_to_use = getattr(self, 'infer_report_fields', None) or getattr(self, 'report_fields', None) or default_fields
                 raw_report = ""
                 if self.report_mapping is not None and k in self.report_mapping:

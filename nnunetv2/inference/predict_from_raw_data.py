@@ -369,7 +369,7 @@ class nnUNetPredictor(object):
         """
         self.report_mapping = self._load_reports()
         default_fields = ['sex', 'age', 'intent','t_stage', 'n_stage', 'location', 'size']
-        self.infer_report_fields = ['intent','t_stage', 'n_stage', 'location']
+        self.infer_report_fields = ['sex', 'age', 'intent', 't_stage', 'n_stage', 'location', 'size']
         fields_to_use = getattr(self, 'infer_report_fields', None) or getattr(self, 'report_fields', None) or default_fields
 
         with multiprocessing.get_context("spawn").Pool(num_processes_segmentation_export) as export_pool:

@@ -45,7 +45,7 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
         seg_all = np.zeros(self.seg_shape, dtype=np.int16)
         case_properties = []
         text_tokens = []
-        self.report_fields = ['intent', 't_stage', 'n_stage', 'location']
+        self.report_fields = ['sex', 'age', 'intent', 't_stage', 'n_stage', 'location', 'size']
 
         for j, i in enumerate(selected_keys):
             force_fg = self.get_do_oversample(j)
