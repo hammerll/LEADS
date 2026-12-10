@@ -74,7 +74,7 @@ class ConvDropoutNormReLU(nn.Module):
         assert len(input_size) == len(self.stride), "just give the image size without color/feature channels or " \
                                                     "batch channel. Do not give input_size=(b, c, x, y(, z)). " \
                                                     "Give input_size=(x, y(, z))!"
-        output_size = [i // j for i, j in zip(input_size, self.stride)]  # we always do same padding
+        output_size = [i // j for i, j in zip(input_size, self.stride)]
         return np.prod([self.output_channels, *output_size], dtype=np.int64)
 
 

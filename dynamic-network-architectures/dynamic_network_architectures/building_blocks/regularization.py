@@ -15,7 +15,7 @@ def drop_path(x, drop_prob: float = 0., training: bool = False, scale_by_keep: b
     if drop_prob == 0. or not training:
         return x
     keep_prob = 1 - drop_prob
-    shape = (x.shape[0],) + (1,) * (x.ndim - 1)  # work with diff dim tensors, not just 2D ConvNets
+    shape = (x.shape[0],) + (1,) * (x.ndim - 1)
     random_tensor = x.new_empty(shape).bernoulli_(keep_prob)
     if keep_prob > 0.0 and scale_by_keep:
         random_tensor.div_(keep_prob)
@@ -66,7 +66,6 @@ class SqueezeExcite(nn.Module):
     def forward(self, x):
         x_se = x.mean((2, 3), keepdim=True)
         if self.add_maxpool:
-            # experimental codepath, may remove or change
             x_se = 0.5 * x_se + 0.5 * x.amax((2, 3), keepdim=True)
         x_se = self.fc1(x_se)
         x_se = self.act(self.bn(x_se))
@@ -80,7 +79,6 @@ def make_divisible(v, divisor=8, min_value=None, round_limit=.9):
     """
     min_value = min_value or divisor
     new_v = max(min_value, int(v + divisor / 2) // divisor * divisor)
-    # Make sure that round down does not go down by more than 10%.
     if new_v < round_limit * v:
         new_v += divisor
     return new_v

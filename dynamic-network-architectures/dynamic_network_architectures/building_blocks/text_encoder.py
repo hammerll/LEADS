@@ -138,7 +138,7 @@ class SimpleTokenizer(object):
         return text
 
 
-def tokenize(texts: Union[str, List[str]], context_length: int = 77, truncate: bool = False) -> torch.LongTensor: #128 77
+def tokenize(texts: Union[str, List[str]], context_length: int = 77, truncate: bool = False) -> torch.LongTensor:
     """
     Returns the tokenized representation of given input string(s)
     Parameters
@@ -156,7 +156,7 @@ def tokenize(texts: Union[str, List[str]], context_length: int = 77, truncate: b
     if isinstance(texts, str):
         texts = [texts]
 
-    
+
     _tokenizer = SimpleTokenizer(bpe_path='./clip/bpe_simple_vocab_16e6.txt.gz')
 
     sot_token = _tokenizer.encoder["<|startoftext|>"]
@@ -212,7 +212,7 @@ class Transformer(nn.Module):
         super().__init__()
         self.width = width
         self.layers = layers
-        dpr = [x.item() for x in torch.linspace(0, drop_path_rate, layers)]  # stochastic depth decay rule
+        dpr = [x.item() for x in torch.linspace(0, drop_path_rate, layers)]
         self.resblocks = nn.Sequential(*[ResidualAttentionBlock(width, heads, attn_mask, dpr[i]) for i in range(layers)])
 
     def forward(self, x: torch.Tensor):
@@ -262,52 +262,41 @@ class TextContextEncoder(nn.Module):
                         checkpoint[k] = checkpoint[k][:self.context_length]
                         print('positional_embedding is tuncated from 77 to', self.context_length)
                     state_dict[k] = checkpoint[k]
-             
+
             u, w = self.load_state_dict(state_dict, False)
             print(u, w, 'are misaligned params in text encoder')
 
     def build_attention_mask(self):
-        # lazily create causal attention mask, with full attention between the vision tokens
-        # pytorch uses additive attention mask; fill with -inf
         mask = torch.empty(self.context_length, self.context_length)
         mask.fill_(float("-inf"))
-        mask.triu_(1)  # zero out the lower diagonal
+        mask.triu_(1)
         return mask
 
     def forward(self, text, context=None, train=False, alpha=None):
 
 
-        #     next(iter(self.token_embedding.parameters())).requires_grad)
-
-        x_text = self.token_embedding(text)  # batch, n_text, C
+        x_text = self.token_embedding(text)
         B, N1, C = x_text.shape
-        #print(f"Debug - x_text.shape before reshape: {x_text.shape}")
 
         if context is not None:
-            P, N2, C = context.shape #[2, 8, 4096]
+            P, N2, C = context.shape
 
             eos_indx = text.argmax(dim=-1) + N2
             eos_indx = eos_indx.reshape(1, B).expand(P, B).reshape(-1)
 
-            #x_text = x_text.reshape(1, B, N1, C).expand(P, B, N1, C)
 
-            #print(f"Debug - x_text.shape before reshape: {x_text.shape}") #torch.Size([2, 64, 4096])
-            x_text_reshaped = x_text.reshape(1, B, N1, C)#([1, 2, 64, 4096])
-            #print(f"Debug - x_text_reshaped.shape: {x_text_reshaped.shape}") 
-            x_text = x_text_reshaped.expand(P, B, N1, C) #([2, 2, 64, 4096])
-            #print(f"Debug - x_text_expanded.shape: {x_text.shape}")
-            context = context.reshape(P, 1, N2, C).expand(P, B, N2, C) #([2, 2, 8, 4096])
+            x_text_reshaped = x_text.reshape(1, B, N1, C)
+            x_text = x_text_reshaped.expand(P, B, N1, C)
+            context = context.reshape(P, 1, N2, C).expand(P, B, N2, C)
 
             x = torch.cat([x_text[:,:,0:1], context, x_text[:, :, 1:]], dim=2)
-            x = rearrange(x, 'p b n c -> (p b) n c') #[4,72,4096]
-            #print(f"Debug - x.shape after cat and rearrange: {x.shape}")
-                  
+            x = rearrange(x, 'p b n c -> (p b) n c')
+
         else:
             P = 1
             eos_indx = text.argmax(dim=-1)
             x = x_text
 
-        # llm
         if self.llm:
 
             seqlen = x.shape[1]
@@ -315,7 +304,7 @@ class TextContextEncoder(nn.Module):
                 0, seqlen, dtype=torch.long, device=x.device
             )
             position_ids = position_ids.unsqueeze(0).view(-1, seqlen)
-        
+
             mask = None
             if seqlen > 1:
                 mask = torch.full(
@@ -323,42 +312,25 @@ class TextContextEncoder(nn.Module):
                 )
                 mask = torch.triu(mask, diagonal=0+1).type_as(x)
 
-                # sample_mask = mask[0, 0].detach().cpu().numpy()
-                
-
-
-
-                
-
-                # num_allowed = np.sum(last_row == 0)
-
-                
-
-
-
-
 
             for layer in self.transformer.layers:
                 x_ = layer(x, attention_mask=mask, position_ids=position_ids)
                 x = x_[0]
             x = self.transformer.norm(x)
 
-            
+
             x = x[torch.arange(x.shape[0]), eos_indx]
-            #print(f"Debug - eos_indx: {eos_indx}")
-            #print(f"Debug - x.shape after transformer: {x.shape}") #torch.Size([4, 4096])
-            
-        # clip
+
         else:
-            
+
             x = x + self.positional_embedding
-            x = x.permute(1, 0, 2)  # NLD -> LND
+            x = x.permute(1, 0, 2)
             x = self.transformer(x)
-            x = x.permute(1, 0, 2)  # LND -> NLD
+            x = x.permute(1, 0, 2)
             x = self.ln_final(x)
             x = x[torch.arange(x.shape[0]), eos_indx] @ self.text_projection
-            
+
         x = rearrange(x, '(p b) c -> b p c', b=B, p=P)
-            
-        return x #torch.Size([2, 2, 4096])
-    
+
+        return x
+

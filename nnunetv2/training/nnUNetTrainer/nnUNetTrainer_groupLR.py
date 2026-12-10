@@ -45,8 +45,8 @@ class nnUNetTrainer_groupLR(nnUNetTrainer):
         device: torch.device = torch.device('cuda')
     ):
         super().__init__(plans, configuration, fold, dataset_json, unpack_dataset, device)
-        self.visual_branch_lr = self.initial_lr  # keep default visual LR from base trainer
-        self.text_branch_lr = 3e-4               # lower LR for text-related params
+        self.visual_branch_lr = self.initial_lr
+        self.text_branch_lr = 3e-4
 
     def configure_optimizers(self):
         text_name_keys = (
@@ -76,7 +76,6 @@ class nnUNetTrainer_groupLR(nnUNetTrainer):
             else:
                 visual_params.append(p)
 
-        # Fallback safety: if grouping fails, keep baseline behavior
         if len(visual_params) == 0 and len(text_params) == 0:
             optimizer = torch.optim.SGD(
                 self.network.parameters(),

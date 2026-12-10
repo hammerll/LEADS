@@ -20,12 +20,9 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
         pad_sides: Union[List[int], Tuple[int, ...], np.ndarray] = None,
         probabilistic_oversampling: bool = False,
         transforms=None,
-        #
-        # new, child-specific arguments:
         tokenizer=None,
         report_mapping=None
     ):
-        # Pass the appropriate arguments on to the parent
         super().__init__(
             data,
             batch_size,
@@ -38,7 +35,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
             probabilistic_oversampling=probabilistic_oversampling,
             transforms=transforms
         )
-        # Then store the child-specific ones
         self.tokenizer = tokenizer
         self.report_mapping = report_mapping
         self.seg_token = getattr(self, 'seg_token', '<SEG>')
@@ -50,19 +46,12 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
         seg_all = np.zeros(self.seg_shape, dtype=np.int16)
         case_properties = []
         text_tokens = []
-        #text_split_tokens = []     # (4, L)
         SEG_TOKEN = "<SEG>"
         self.report_fields = ['intent', 't_stage', 'n_stage', 'location']
-        #'sex', 'age', 'intent','t_stage', 'n_stage', 'location''size'
 
         for j, i in enumerate(selected_keys):
-            # oversampling foreground will improve stability of model training, especially if many patches are empty
-            # (Lung for example)
             force_fg = self.get_do_oversample(j)
 
-            # ---------------------------
-            # Text-related part (replaced)
-            # ---------------------------
             if self.report_mapping is not None and i in self.report_mapping:
                 raw_text = self.report_mapping[i]
 
@@ -72,8 +61,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
                     seg_token=SEG_TOKEN
                 )
 
-                # Optional debug
-                #print(f"[text] key={i} -> {full_str}")
 
                 if self.tokenizer is not None:
                     tokenized = self.tokenizer(
@@ -93,32 +80,21 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
             text_tokens.append(tokens)
 
 
-
             data, seg, properties = self._data.load_case(i)
             case_properties.append(properties)
 
             if 'class_locations' not in properties:
                 raise RuntimeError(f"Case {i}  class_locations！。")
 
-            # If we are doing the cascade then the segmentation from the previous stage will already have been loaded by
-            # self._data.load_case(i) (see nnUNetDataset.load_case)
 
             shape = data.shape[1:]
             dim = len(shape)
 
             bbox_lbs, bbox_ubs = self.get_bbox(shape, force_fg, properties['class_locations'])
 
-            # whoever wrote this knew what he was doing (hint: it was me). We first crop the data to the region of the
-            # bbox that actually lies within the data. This will result in a smaller array which is then faster to pad.
-            # valid_bbox is just the coord that lied within the data cube. It will be padded to match the patch size
-            # later
             valid_bbox_lbs = np.clip(bbox_lbs, a_min=0, a_max=None)
             valid_bbox_ubs = np.minimum(shape, bbox_ubs)
 
-            # At this point you might ask yourself why we would treat seg differently from seg_from_previous_stage.
-            # Why not just concatenate them here and forget about the if statements? Well that's because segneeds to
-            # be padded with -1 constant whereas seg_from_previous_stage needs to be padded with 0s (we could also
-            # remove label -1 in the data augmentation but this way it is less error prone)
             this_slice = tuple([slice(0, data.shape[0])] + [slice(i, j) for i, j in zip(valid_bbox_lbs, valid_bbox_ubs)])
             data = data[this_slice]
 
@@ -131,10 +107,7 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
             seg_all[j] = np.pad(seg, padding, 'constant', constant_values=-1)
 
 
-
-        
         text_tokens = torch.stack(text_tokens)
-        #text_split_tokens = torch.stack(text_split_tokens)          # (B, 4, 64)
 
         if self.transforms is not None:
             with torch.no_grad():
@@ -202,19 +175,16 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
             fields_to_use_set = set(fields_to_use)
 
             for k in fields_to_use:
-                # Merge t_stage / n_stage / stage into a single Stage field, emitted only once
                 if k in ("t_stage", "n_stage", "stage"):
                     if not used_stage:
                         stage_parts = []
 
-                        # If "stage" is used as a global switch, include both t_stage and n_stage
                         if "stage" in fields_to_use_set:
                             if fields.get("t_stage") is not None and str(fields["t_stage"]).strip() != "":
                                 stage_parts.append(fields["t_stage"])
                             if fields.get("n_stage") is not None and str(fields["n_stage"]).strip() != "":
                                 stage_parts.append(fields["n_stage"])
                         else:
-                            # Otherwise, strictly follow fields_to_use
                             if "t_stage" in fields_to_use_set and fields.get("t_stage") is not None and str(fields["t_stage"]).strip() != "":
                                 stage_parts.append(fields["t_stage"])
                             if "n_stage" in fields_to_use_set and fields.get("n_stage") is not None and str(fields["n_stage"]).strip() != "":
@@ -226,7 +196,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
                         used_stage = True
                     continue
 
-                # Handle regular fields
                 if k in label_map:
                     v = fields.get(k)
                     if v is not None and str(v).strip() != "":
@@ -265,7 +234,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
 
         sex = tokens[0]
 
-        # Keep digits only for age
         age_raw = tokens[1]
         m = re.search(r"\d+", age_raw)
         age = m.group(0) if m else age_raw.strip()
@@ -276,7 +244,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
 
         rest = tokens[5:]
 
-        # Support mm / cm / ㎝, also forms without spaces such as 9.1cm
         size_regex = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm)", re.IGNORECASE)
 
         if len(rest) == 1:
@@ -311,6 +278,6 @@ class nnUNetDataLoader3D(nnUNetDataLoaderBase):
 
 if __name__ == '__main__':
     folder = '/media/fabian/data/nnUNet_preprocessed/Dataset002_Heart/3d_fullres'
-    ds = nnUNetDataset(folder, 0)  # this should not load the properties!
+    ds = nnUNetDataset(folder, 0)
     dl = nnUNetDataLoader3D(ds, 5, (16, 16, 16), (16, 16, 16), 0.33, None, None)
     a = next(dl)

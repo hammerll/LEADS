@@ -69,7 +69,6 @@ class PlainConvEncoder(nn.Module):
         self.strides = [maybe_convert_scalar_to_list(conv_op, i) for i in strides]
         self.return_skips = return_skips
 
-        # we store some things that a potential decoder needs
         self.conv_op = conv_op
         self.norm_op = norm_op
         self.norm_op_kwargs = norm_op_kwargs

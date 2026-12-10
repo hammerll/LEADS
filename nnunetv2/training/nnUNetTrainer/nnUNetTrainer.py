@@ -54,7 +54,6 @@ from nnunetv2.training.data_augmentation.compute_initial_patch_size import get_p
 from nnunetv2.training.dataloading.data_loader_2d import nnUNetDataLoader2D
 from nnunetv2.training.dataloading.data_loader_3d import nnUNetDataLoader3D
 from nnunetv2.training.dataloading.nnunet_dataset import nnUNetDataset
-#from nnunetv2.training.dataloading.text_utils import TextTokenizer
 from nnunetv2.training.dataloading.utils import get_case_identifiers, unpack_dataset
 from nnunetv2.training.logging.nnunet_logger import nnUNetLogger
 from nnunetv2.training.loss.compound_losses import DC_and_CE_loss, DC_and_BCE_loss
@@ -69,7 +68,6 @@ from nnunetv2.utilities.get_network_from_plans import get_network_from_plans
 from nnunetv2.utilities.helpers import empty_cache, dummy_context
 from nnunetv2.utilities.label_handling.label_handling import convert_labelmap_to_one_hot, determine_num_input_channels
 from nnunetv2.utilities.plans_handling.plans_handler import PlansManager
-#from dynamic_network_architectures.architectures.mynetwork import PlainConvUNet
 from nnunetv2.training.loss.my_infoNCE import global_info_nce_loss_queue
 import re
 import torch._dynamo
@@ -78,52 +76,29 @@ torch._dynamo.config.suppress_errors = True
 class nnUNetTrainer(object):
     def __init__(self, plans: dict, configuration: str, fold: int, dataset_json: dict, unpack_dataset: bool = True,
                  device: torch.device = torch.device('cuda')):
-        # From https://grugbrain.dev/. Worth a read ya big brains ;-)
 
-        # apex predator of grug is complexity
-        # complexity bad
-        # say again:
-        # complexity very bad
-        # you say now:
-        # complexity very, very bad
-        # given choice between complexity or one on one against t-rex, grug take t-rex: at least grug see t-rex
-        # complexity is spirit demon that enter codebase through well-meaning but ultimately very clubbable non grug-brain developers and project managers who not fear complexity spirit demon or even know about sometime
-        # one day code base understandable and grug can get work done, everything good!
-        # next day impossible: complexity demon spirit has entered code and very dangerous situation!
-
-        # OK OK I am guilty. But I tried.
-        # https://www.osnews.com/images/comics/wtfm.jpg
-        # https://i.pinimg.com/originals/26/b2/50/26b250a738ea4abc7a5af4d42ad93af0.jpg
 
         self.is_ddp = dist.is_available() and dist.is_initialized()
         self.local_rank = 0 if not self.is_ddp else dist.get_rank()
 
         self.device = device
 
-        # self.network = PlainConvUNet()
-        #self.tokenizer = self.network.tokenizer
         self.report_mapping = self._load_reports()
 
-        # print what device we are using
-        if self.is_ddp:  # implicitly it's clear that we use cuda in this case
+        if self.is_ddp:
             print(f"I am local rank {self.local_rank}. {device_count()} GPUs are available. The world size is "
                   f"{dist.get_world_size()}."
                   f"Setting device to {self.device}")
             self.device = torch.device(type='cuda', index=self.local_rank)
         else:
             if self.device.type == 'cuda':
-                # we might want to let the user pick this but for now please pick the correct GPU with CUDA_VISIBLE_DEVICES=X
                 self.device = torch.device(type='cuda', index=0)
             print(f"Using device: {self.device}")
 
-        # loading and saving this class for continuing from checkpoint should not happen based on pickling. This
-        # would also pickle the network etc. Bad, bad. Instead we just reinstantiate and then load the checkpoint we
-        # need. So let's save the init args
         self.my_init_kwargs = {}
         for k in inspect.signature(self.__init__).parameters.keys():
             self.my_init_kwargs[k] = locals()[k]
 
-        ###  Saving all the init args into class variables for later access
         self.plans_manager = PlansManager(plans)
         self.configuration_manager = self.plans_manager.get_configuration(configuration)
         self.configuration_name = configuration
@@ -131,8 +106,6 @@ class nnUNetTrainer(object):
         self.fold = fold
         self.unpack_dataset = unpack_dataset
 
-        ### Setting all the folder names. We need to make sure things don't crash in case we are just running
-        # inference and some of the folders may not be defined!
         self.preprocessed_dataset_folder_base = join(nnUNet_preprocessed, self.plans_manager.dataset_name) \
             if nnUNet_preprocessed is not None else None
         self.output_folder_base = join(nnUNet_results, self.plans_manager.dataset_name,
@@ -142,10 +115,6 @@ class nnUNetTrainer(object):
 
         self.preprocessed_dataset_folder = join(self.preprocessed_dataset_folder_base,
                                                 self.configuration_manager.data_identifier)
-        # unlike the previous nnunet folder_with_segs_from_previous_stage is now part of the plans. For now it has to
-        # be a different configuration in the same plans
-        # IMPORTANT! the mapping must be bijective, so lowres must point to fullres and vice versa (using
-        # "previous_stage" and "next_stage"). Otherwise it won't work!
         self.is_cascaded = self.configuration_manager.previous_stage_name is not None
         self.folder_with_segs_from_previous_stage = \
             join(nnUNet_results, self.plans_manager.dataset_name,
@@ -153,30 +122,23 @@ class nnUNetTrainer(object):
                  self.configuration_manager.previous_stage_name, 'predicted_next_stage', self.configuration_name) \
                 if self.is_cascaded else None
 
-        ### Some hyperparameters for you to fiddle with
         self.initial_lr = 1e-2
         self.weight_decay = 3e-5
-        self.oversample_foreground_percent = 0.5 #0.33
+        self.oversample_foreground_percent = 0.5
         self.num_iterations_per_epoch = 250
         self.num_val_iterations_per_epoch = 50
         self.num_epochs = 1000
         self.current_epoch = 0
         self.enable_deep_supervision = False
 
-        ### Dealing with labels/regions
         self.label_manager = self.plans_manager.get_label_manager(dataset_json)
-        # labels can either be a list of int (regular training) or a list of tuples of int (region-based training)
-        # needed for predictions. We do sigmoid in case of (overlapping) regions
 
-        self.num_input_channels = None  # -> self.initialize()
-        self.network = None  # -> self.build_network_architecture()
-        self.optimizer = self.lr_scheduler = None  # -> self.initialize
+        self.num_input_channels = None
+        self.network = None
+        self.optimizer = self.lr_scheduler = None
         self.grad_scaler = GradScaler() if self.device.type == 'cuda' else None
-        self.loss = None  # -> self.initialize
+        self.loss = None
 
-        ### Simple logging. Don't take that away from me!
-        # initialize log file. This is just our log for the print statements etc. Not to be confused with lightning
-        # logging
         timestamp = datetime.now()
         maybe_mkdir_p(self.output_folder)
         self.log_file = join(self.output_folder, "training_log_%d_%d_%d_%02.0d_%02.0d_%02.0d.txt" %
@@ -184,22 +146,15 @@ class nnUNetTrainer(object):
                               timestamp.second))
         self.logger = nnUNetLogger()
 
-        ### placeholders
-        self.dataloader_train = self.dataloader_val = None  # see on_train_start
+        self.dataloader_train = self.dataloader_val = None
 
-        ### initializing stuff for remembering things and such
         self._best_ema = None
 
-        ### inference things
-        self.inference_allowed_mirroring_axes = None  # this variable is set in
-        # self.configure_rotation_dummyDA_mirroring_and_inital_patch_size and will be saved in checkpoints
+        self.inference_allowed_mirroring_axes = None
 
-        ### checkpoint saving stuff
         self.save_every = 50
         self.disable_checkpointing = False
 
-        ## DDP batch size and oversampling can differ between workers and needs adaptation
-        # we need to change the batch size in DDP because we don't use any of those distributed samplers
         self._set_batch_size_and_oversample()
 
         self.was_initialized = False
@@ -211,13 +166,7 @@ class nnUNetTrainer(object):
                                "Nature methods, 18(2), 203-211.\n"
                                "#######################################################################\n",
                                also_print_to_console=True, add_timestamp=False)
-                # ---- InfoNCE memory queue ----
 
-
-        # self.queue_v     = torch.zeros(self.queue_len, proj_dim, device=self.device)
-        # self.queue_t     = torch.zeros(self.queue_len, proj_dim, device=self.device)
-
-        # self.global_step = 0
 
     def initialize(self):
         if not self.was_initialized:
@@ -232,43 +181,33 @@ class nnUNetTrainer(object):
                 self.label_manager.num_segmentation_heads,
                 self.enable_deep_supervision
             ).to(self.device)
-            # compile network for free speedup
             if self._do_i_compile():
                 self.print_to_log_file('Using torch.compile...')
                 self.network = torch.compile(self.network)
 
             self.optimizer, self.lr_scheduler = self.configure_optimizers()
-            # if ddp, wrap in DDP wrapper
             if self.is_ddp:
                 self.network = torch.nn.SyncBatchNorm.convert_sync_batchnorm(self.network)
                 self.network = DDP(self.network, device_ids=[self.local_rank])
 
-            self.loss = self._build_loss() #change loss here
-            # torch 2.2.2 crashes upon compiling CE loss
-            # if self._do_i_compile():
-            #     self.loss = torch.compile(self.loss)
+            self.loss = self._build_loss()
             self.was_initialized = True
         else:
             raise RuntimeError("You have called self.initialize even though the trainer was already initialized. "
                                "That should not happen.")
 
     def _do_i_compile(self):
-        # new default: compile is enabled!
 
-        # compile does not work on mps
         if self.device == torch.device('mps'):
             if 'nnUNet_compile' in os.environ.keys() and os.environ['nnUNet_compile'].lower() in ('true', '1', 't'):
                 self.print_to_log_file("INFO: torch.compile disabled because of unsupported mps device")
             return False
 
-        # CPU compile crashes for 2D models. Not sure if we even want to support CPU compile!? Better disable
         if self.device == torch.device('cpu'):
             if 'nnUNet_compile' in os.environ.keys() and os.environ['nnUNet_compile'].lower() in ('true', '1', 't'):
                 self.print_to_log_file("INFO: torch.compile disabled because device is CPU")
             return False
 
-        # default torch.compile doesn't work on windows because there are apparently no triton wheels for it
-        # https://discuss.pytorch.org/t/windows-support-timeline-for-torch-compile/182268/2
         if os.name == 'nt':
             if 'nnUNet_compile' in os.environ.keys() and os.environ['nnUNet_compile'].lower() in ('true', '1', 't'):
                 self.print_to_log_file("INFO: torch.compile disabled because Windows is not natively supported. If "
@@ -281,7 +220,6 @@ class nnUNetTrainer(object):
             return os.environ['nnUNet_compile'].lower() in ('true', '1', 't')
 
     def _save_debug_information(self):
-        # saving some debug information
         if self.local_rank == 0:
             dct = {}
             for k in self.__dir__():
@@ -291,7 +229,6 @@ class nnUNetTrainer(object):
                     elif k in ['network', ]:
                         dct[k] = str(getattr(self, k).__class__.__name__)
                     else:
-                        # print(k)
                         pass
                 if k in ['dataloader_train', 'dataloader_val']:
                     if hasattr(getattr(self, k), 'generator'):
@@ -355,15 +292,13 @@ class nnUNetTrainer(object):
             deep_supervision_scales = list(list(i) for i in 1 / np.cumprod(np.vstack(
                 self.configuration_manager.pool_op_kernel_sizes), axis=0))[:-1]
         else:
-            deep_supervision_scales = None  # for train and val_transforms
+            deep_supervision_scales = None
         return deep_supervision_scales
 
     def _set_batch_size_and_oversample(self):
         if not self.is_ddp:
-            # set batch size to what the plan says, leave oversample untouched
             self.batch_size = self.configuration_manager.batch_size
         else:
-            # batch size is distributed over DDP workers and we need to change oversample_percent for each worker
 
             world_size = dist.get_world_size()
             my_rank = dist.get_rank()
@@ -382,11 +317,6 @@ class nnUNetTrainer(object):
             sample_id_low = 0 if my_rank == 0 else np.sum(batch_size_per_GPU[:my_rank])
             sample_id_high = np.sum(batch_size_per_GPU[:my_rank + 1])
 
-            # This is how oversampling is determined in DataLoader
-            # round(self.batch_size * (1 - self.oversample_foreground_percent))
-            # We need to use the same scheme here because an oversample of 0.33 with a batch size of 2 will be rounded
-            # to an oversample of 0.5 (1 sample random, one oversampled). This may get lost if we just numerically
-            # compute oversample
             oversample = [True if not i < round(global_batch_size * (1 - self.oversample_foreground_percent)) else False
                           for i in range(global_batch_size)]
 
@@ -418,23 +348,16 @@ class nnUNetTrainer(object):
         if self._do_i_compile():
             loss.dc = torch.compile(loss.dc)
 
-        # we give each output a weight which decreases exponentially (division by 2) as the resolution decreases
-        # this gives higher resolution outputs more weight in the loss
 
         if self.enable_deep_supervision:
             deep_supervision_scales = self._get_deep_supervision_scales()
             weights = np.array([1 / (2 ** i) for i in range(len(deep_supervision_scales))])
             if self.is_ddp and not self._do_i_compile():
-                # very strange and stupid interaction. DDP crashes and complains about unused parameters due to
-                # weights[-1] = 0. Interestingly this crash doesn't happen with torch.compile enabled. Strange stuff.
-                # Anywho, the simple fix is to set a very low weight to this.
                 weights[-1] = 1e-6
             else:
                 weights[-1] = 0
 
-            # we don't use the lowest 2 outputs. Normalize weights so that they sum to 1
             weights = weights / weights.sum()
-            # now wrap the loss
             loss = DeepSupervisionWrapper(loss, weights)
 
         return loss
@@ -445,21 +368,16 @@ class nnUNetTrainer(object):
         """
         patch_size = self.configuration_manager.patch_size
         dim = len(patch_size)
-        # todo rotation should be defined dynamically based on patch size (more isotropic patch sizes = more rotation)
         if dim == 2:
             do_dummy_2d_data_aug = False
-            # todo revisit this parametrization
             if max(patch_size) / min(patch_size) > 1.5:
                 rotation_for_DA = (-15. / 360 * 2. * np.pi, 15. / 360 * 2. * np.pi)
             else:
                 rotation_for_DA = (-180. / 360 * 2. * np.pi, 180. / 360 * 2. * np.pi)
             mirror_axes = (0, 1)
         elif dim == 3:
-            # todo this is not ideal. We could also have patch_size (64, 16, 128) in which case a full 180deg 2d rot would be bad
-            # order of the axes is determined by spacing, not image size
             do_dummy_2d_data_aug = (max(patch_size) / patch_size[0]) > ANISO_THRESHOLD
             if do_dummy_2d_data_aug:
-                # why do we rotate 180 deg here all the time? We should also restrict it
                 rotation_for_DA = (-180. / 360 * 2. * np.pi, 180. / 360 * 2. * np.pi)
             else:
                 rotation_for_DA = (-30. / 360 * 2. * np.pi, 30. / 360 * 2. * np.pi)
@@ -467,8 +385,6 @@ class nnUNetTrainer(object):
         else:
             raise RuntimeError()
 
-        # todo this function is stupid. It doesn't even use the correct scale range (we keep things as they were in the
-        #  old nnunet for now)
         initial_patch_size = get_patch_size(patch_size[-dim:],
                                             rotation_for_DA,
                                             rotation_for_DA,
@@ -532,18 +448,7 @@ class nnUNetTrainer(object):
 
         if self.local_rank == 0:
             try:
-                # raise NotImplementedError('hiddenlayer no longer works and we do not have a viable alternative :-(')
-                # pip install git+https://github.com/saugatkandel/hiddenlayer.git
 
-                # from torchviz import make_dot
-                # # not viable.
-                # make_dot(tuple(self.network(torch.rand((1, self.num_input_channels,
-                #                                         *self.configuration_manager.patch_size),
-                #                                        device=self.device)))).render(
-                #     join(self.output_folder, "network_architecture.pdf"), format='pdf')
-                # self.optimizer.zero_grad()
-
-                # broken.
 
                 import hiddenlayer as hl
                 g = hl.build_graph(self.network,
@@ -557,9 +462,6 @@ class nnUNetTrainer(object):
                 self.print_to_log_file("Unable to plot network architecture:")
                 self.print_to_log_file(e)
 
-                # self.print_to_log_file("\nprinting the network instead:\n")
-                # self.print_to_log_file(self.network)
-                # self.print_to_log_file("\n")
             finally:
                 empty_cache(self.device)
 
@@ -575,7 +477,6 @@ class nnUNetTrainer(object):
         :return:
         """
         if self.fold == "all":
-            # if fold==all then we use all images for training and validation
             case_identifiers = get_case_identifiers(self.preprocessed_dataset_folder)
             tr_keys = case_identifiers
             val_keys = tr_keys
@@ -584,7 +485,6 @@ class nnUNetTrainer(object):
             dataset = nnUNetDataset(self.preprocessed_dataset_folder, case_identifiers=None, 
                                     num_images_properties_loading_threshold=0,
                                     folder_with_segs_from_previous_stage=self.folder_with_segs_from_previous_stage)
-            # if the split file does not exist we need to create it
             if not isfile(splits_file):
                 self.print_to_log_file("Creating new 5-fold cross-validation split...")
                 all_keys_sorted = list(np.sort(list(dataset.keys())))
@@ -606,7 +506,6 @@ class nnUNetTrainer(object):
                 self.print_to_log_file("INFO: You requested fold %d for training but splits "
                                        "contain only %d folds. I am now creating a "
                                        "random (but seeded) 80:20 split!" % (self.fold, len(splits)))
-                # if we request a fold that is not in the split file, create a random 80:20 split
                 rnd = np.random.RandomState(seed=12345 + self.fold)
                 keys = np.sort(list(dataset.keys()))
                 idx_tr = rnd.choice(len(keys), int(len(keys) * 0.8), replace=False)
@@ -621,11 +520,8 @@ class nnUNetTrainer(object):
         return tr_keys, val_keys
 
     def get_tr_and_val_datasets(self):
-        # create dataset split
         tr_keys, val_keys = self.do_split()
 
-        # load the datasets for training and validation. Note that we always draw random samples so we really don't
-        # care about distributing training cases across GPUs.
         dataset_tr = nnUNetDataset(self.preprocessed_dataset_folder, tr_keys, 
                                    folder_with_segs_from_previous_stage=self.folder_with_segs_from_previous_stage,
                                    num_images_properties_loading_threshold=0)
@@ -638,8 +534,6 @@ class nnUNetTrainer(object):
         patch_size = self.configuration_manager.patch_size
         dim = len(patch_size)
 
-        # needed for deep supervision: how much do we need to downscale the segmentation targets for the different
-        # outputs?
         self.tokenizer = self.network.tokenizer
 
         deep_supervision_scales = self._get_deep_supervision_scales()
@@ -651,7 +545,6 @@ class nnUNetTrainer(object):
             mirror_axes,
         ) = self.configure_rotation_dummyDA_mirroring_and_inital_patch_size()
 
-        # training pipeline
         tr_transforms = self.get_training_transforms(
             patch_size, rotation_for_DA, deep_supervision_scales, mirror_axes, do_dummy_2d_data_aug,
             use_mask_for_norm=self.configuration_manager.use_mask_for_norm,
@@ -659,7 +552,6 @@ class nnUNetTrainer(object):
             regions=self.label_manager.foreground_regions if self.label_manager.has_regions else None,
             ignore_label=self.label_manager.ignore_label)
 
-        # validation pipeline
         val_transforms = self.get_validation_transforms(deep_supervision_scales,
                                                         is_cascaded=self.is_cascaded,
                                                         foreground_labels=self.label_manager.foreground_labels,
@@ -711,7 +603,6 @@ class nnUNetTrainer(object):
                                                       num_cached=max(3, allowed_num_processes // 4), seeds=None,
                                                       pin_memory=self.device.type == 'cuda',
                                                       wait_time=0.002)
-        # # let's get this party started
         _ = next(mt_gen_train)
         _ = next(mt_gen_val)
         return mt_gen_train, mt_gen_val
@@ -754,7 +645,7 @@ class nnUNetTrainer(object):
                 patch_size_spatial, patch_center_dist_from_border=0, random_crop=False, p_elastic_deform=0,
                 p_rotation=0.2,
                 rotation=rotation_for_DA, p_scaling=0.2, scaling=(0.7, 1.4), p_synchronize_scaling_across_axes=1,
-                bg_style_seg_sampling=False  # , mode_seg='nearest'
+                bg_style_seg_sampling=False
             )
         )
 
@@ -866,7 +757,6 @@ class nnUNetTrainer(object):
             )
 
         if regions is not None:
-            # the ignore label must also be converted
             transforms.append(
                 ConvertSegmentationToRegionsTransform(
                     regions=list(regions) + [ignore_label] if ignore_label is not None else regions,
@@ -902,7 +792,6 @@ class nnUNetTrainer(object):
             )
 
         if regions is not None:
-            # the ignore label must also be converted
             transforms.append(
                 ConvertSegmentationToRegionsTransform(
                     regions=list(regions) + [ignore_label] if ignore_label is not None else regions,
@@ -929,24 +818,19 @@ class nnUNetTrainer(object):
         mod.decoder.deep_supervision = enabled
 
     def on_train_start(self):
-        # dataloaders must be instantiated here (instead of __init__) because they need access to the training data
-        # which may not be present  when doing inference
-        #self.dataloader_train, self.dataloader_val = self.get_dataloaders()
 
         if not self.was_initialized:
             self.initialize()
-        
+
         self.dataloader_train, self.dataloader_val = self.get_dataloaders()
 
         maybe_mkdir_p(self.output_folder)
 
-        # make sure deep supervision is on in the network
         self.set_deep_supervision_enabled(self.enable_deep_supervision)
 
         self.print_plans()
         empty_cache(self.device)
 
-        # maybe unpack
         if self.unpack_dataset and self.local_rank == 0:
             self.print_to_log_file('unpacking dataset...')
             unpack_dataset(self.preprocessed_dataset_folder, unpack_segmentation=True, overwrite_existing=False,
@@ -956,34 +840,25 @@ class nnUNetTrainer(object):
         if self.is_ddp:
             dist.barrier()
 
-        # copy plans and dataset.json so that they can be used for restoring everything we need for inference
         save_json(self.plans_manager.plans, join(self.output_folder_base, 'plans.json'), sort_keys=False)
         save_json(self.dataset_json, join(self.output_folder_base, 'dataset.json'), sort_keys=False)
 
-        # we don't really need the fingerprint but its still handy to have it with the others
         shutil.copy(join(self.preprocessed_dataset_folder_base, 'dataset_fingerprint.json'),
                     join(self.output_folder_base, 'dataset_fingerprint.json'))
 
-        # produces a pdf in output folder
         self.plot_network_architecture()
 
         self._save_debug_information()
 
-        # print(f"batch size: {self.batch_size}")
-        # print(f"oversample: {self.oversample_foreground_percent}")
 
     def on_train_end(self):
-        # dirty hack because on_epoch_end increments the epoch counter and this is executed afterwards.
-        # This will lead to the wrong current epoch to be stored
         self.current_epoch -= 1
         self.save_checkpoint(join(self.output_folder, "checkpoint_final.pth"))
         self.current_epoch += 1
 
-        # now we can delete latest
         if self.local_rank == 0 and isfile(join(self.output_folder, "checkpoint_latest.pth")):
             os.remove(join(self.output_folder, "checkpoint_latest.pth"))
 
-        # shut down dataloaders
         old_stdout = sys.stdout
         with open(os.devnull, 'w') as f:
             sys.stdout = f
@@ -1005,7 +880,6 @@ class nnUNetTrainer(object):
         self.print_to_log_file(f'Epoch {self.current_epoch}')
         self.print_to_log_file(
             f"Current learning rate: {np.round(self.optimizer.param_groups[0]['lr'], decimals=5)}")
-        # lrs are the same for all workers so we don't need to gather them in case of DDP training
         self.logger.log('lrs', self.optimizer.param_groups[0]['lr'], self.current_epoch)
 
     def train_step(self, batch: dict) -> dict:
@@ -1020,18 +894,12 @@ class nnUNetTrainer(object):
             target = target.to(self.device, non_blocking=True)
 
         self.optimizer.zero_grad(set_to_none=True)
-        # Autocast can be annoying
-        # If the device_type is 'cpu' then it's slow as heck and needs to be disabled.
-        # If the device_type is 'mps' then it will complain that mps is not implemented, even if enabled=False is set. Whyyyyyyy. (this is why we don't make use of enabled=False)
-        # So autocast will only be active if we have a cuda device.
         with autocast(self.device.type, enabled=True) if self.device.type == 'cuda' else dummy_context():
             context = 1
             if context:
                 output = self.network(data, text_tokens = batch['text_tokens'])
-                #output, deep_feat, _, text_local = self.network(data, text_tokens = batch['text_tokens'], text_split_tokens = batch['text_split_tokens'], return_feat=True)
             else:
                 output = self.network(data)
-            # del data
             l = self.loss(output, target)
 
         if self.grad_scaler is not None:
@@ -1045,8 +913,7 @@ class nnUNetTrainer(object):
             torch.nn.utils.clip_grad_norm_(self.network.parameters(), 12)
             self.optimizer.step()
 
-        #self.global_step += 1
-        return {'loss' : l.detach().cpu().numpy()} #'align_loss' : align_loss.detach().cpu().numpy()
+        return {'loss' : l.detach().cpu().numpy()}
 
     def on_train_epoch_end(self, train_outputs: List[dict]):
         outputs = collate_outputs(train_outputs)
@@ -1073,40 +940,21 @@ class nnUNetTrainer(object):
         else:
             target = target.to(self.device, non_blocking=True)
 
-        # Autocast can be annoying
-        # If the device_type is 'cpu' then it's slow as heck and needs to be disabled.
-        # If the device_type is 'mps' then it will complain that mps is not implemented, even if enabled=False is set. Whyyyyyyy. (this is why we don't make use of enabled=False)
-        # So autocast will only be active if we have a cuda device.
         with autocast(self.device.type, enabled=True) if self.device.type == 'cuda' else dummy_context():
-            #output = self.network(data, text_tokens = batch['text_tokens'], text_split_tokens = batch['text_split_tokens'], return_feat=True)[0] 
             output = self.network(data, text_tokens = batch['text_tokens'])
             del data
             l = self.loss(output, target)
 
-        # we only need the output with the highest output resolution (if DS enabled)
         if self.enable_deep_supervision:
             output = output[0]
             target = target[0]
 
-        # --------------------------------------------
-        # with autocast(self.device.type, enabled=True) if self.device.type == 'cuda' else dummy_context():
-        #     output = self.network(data)
-        #     del data
-        #     l = self.loss(output, target[0])
-        # #save model
-        # self.network.eval()
-        # torch.save(self.network.state_dict(),f'new_model.pth')
-        # #! modifying here!
-        # output = output
-        # target = target[0]
 
-        # the following is needed for online evaluation. Fake dice (green line)
         axes = [0] + list(range(2, output.ndim))
 
         if self.label_manager.has_regions:
             predicted_segmentation_onehot = (torch.sigmoid(output) > 0.5).long()
         else:
-            # no need for softmax
             output_seg = output.argmax(1)[:, None]
             predicted_segmentation_onehot = torch.zeros(output.shape, device=output.device, dtype=torch.float32)
             predicted_segmentation_onehot.scatter_(1, output_seg, 1)
@@ -1115,14 +963,12 @@ class nnUNetTrainer(object):
         if self.label_manager.has_ignore_label:
             if not self.label_manager.has_regions:
                 mask = (target != self.label_manager.ignore_label).float()
-                # CAREFUL that you don't rely on target after this line!
                 target[target == self.label_manager.ignore_label] = 0
             else:
                 if target.dtype == torch.bool:
                     mask = ~target[:, -1:]
                 else:
                     mask = 1 - target[:, -1:]
-                # CAREFUL that you don't rely on target after this line!
                 target = target[:, :-1]
         else:
             mask = None
@@ -1133,10 +979,6 @@ class nnUNetTrainer(object):
         fp_hard = fp.detach().cpu().numpy()
         fn_hard = fn.detach().cpu().numpy()
         if not self.label_manager.has_regions:
-            # if we train with regions all segmentation heads predict some kind of foreground. In conventional
-            # (softmax training) there needs tobe one output for the background. We are not interested in the
-            # background Dice
-            # [1:] in order to remove background
             tp_hard = tp_hard[1:]
             fp_hard = fp_hard[1:]
             fn_hard = fn_hard[1:]
@@ -1189,12 +1031,10 @@ class nnUNetTrainer(object):
         self.print_to_log_file(
             f"Epoch time: {np.round(self.logger.my_fantastic_logging['epoch_end_timestamps'][-1] - self.logger.my_fantastic_logging['epoch_start_timestamps'][-1], decimals=2)} s")
 
-        # handling periodic checkpointing
         current_epoch = self.current_epoch
         if (current_epoch + 1) % self.save_every == 0 and current_epoch != (self.num_epochs - 1):
             self.save_checkpoint(join(self.output_folder, 'checkpoint_latest.pth'))
 
-        # handle 'best' checkpointing. ema_fg_dice is computed by the logger and can be accessed like this
         if self._best_ema is None or self.logger.my_fantastic_logging['ema_fg_dice'][-1] > self._best_ema:
             self._best_ema = self.logger.my_fantastic_logging['ema_fg_dice'][-1]
             self.print_to_log_file(f"Yayy! New best EMA pseudo Dice: {np.round(self._best_ema, decimals=4)}")
@@ -1236,8 +1076,6 @@ class nnUNetTrainer(object):
 
         if isinstance(filename_or_checkpoint, str):
             checkpoint = torch.load(filename_or_checkpoint, map_location=self.device)
-        # if state dict comes from nn.DataParallel but we use non-parallel model here then the state dict keys do not
-        # match. Use heuristic to make it match
         new_state_dict = {}
         for k, value in checkpoint['network_weights'].items():
             key = k
@@ -1252,7 +1090,6 @@ class nnUNetTrainer(object):
         self.inference_allowed_mirroring_axes = checkpoint[
             'inference_allowed_mirroring_axes'] if 'inference_allowed_mirroring_axes' in checkpoint.keys() else self.inference_allowed_mirroring_axes
 
-        # messing with state dict naming schemes. Facepalm.
         if self.is_ddp:
             if isinstance(self.network.module, OptimizedModule):
                 self.network.module._orig_mod.load_state_dict(new_state_dict)
@@ -1294,15 +1131,11 @@ class nnUNetTrainer(object):
             validation_output_folder = join(self.output_folder, 'validation')
             maybe_mkdir_p(validation_output_folder)
 
-            # we cannot use self.get_tr_and_val_datasets() here because we might be DDP and then we have to distribute
-            # the validation keys across the workers.
             _, val_keys = self.do_split()
             if self.is_ddp:
                 last_barrier_at_idx = len(val_keys) // dist.get_world_size() - 1
 
                 val_keys = val_keys[self.local_rank:: dist.get_world_size()]
-                # we cannot just have barriers all over the place because the number of keys each GPU receives can be
-                # different
 
             dataset_val = nnUNetDataset(self.preprocessed_dataset_folder, val_keys, 
                                         folder_with_segs_from_previous_stage=self.folder_with_segs_from_previous_stage,
@@ -1348,29 +1181,15 @@ class nnUNetTrainer(object):
                     print("Raw token IDs:", tokens["input_ids"]) 
                     tokens = tokens["input_ids"]
 
-                    # split_sents = [s.strip() + f" {SEG_TOKEN}"
-
-
-                    # split_ids = self.tokenizer(
-                    #     split_sents,
-                    #     max_length=64, padding='max_length', truncation=True,
-                    #     return_tensors='pt', return_attention_mask=False
-                    # )['input_ids']                                      # (4, 64)
-                    # split_ids = split_ids.unsqueeze(0)  # (1, 4, 64)
-
-                    # print("split_ids.shape:", split_ids.shape)
 
                 else:
                     tokens = torch.zeros((1, 64),dtype=torch.long)
                     print(f"Key {k} not found in report mapping. Using empty token.")
-                    # split_ids = torch.zeros((1, 4, 64), dtype=torch.long)
-                    #tokens = tokens.unsqueeze(0)
 
                 if self.is_cascaded:
                     data = np.vstack((data, convert_labelmap_to_one_hot(seg[-1], self.label_manager.foreground_labels,
                                                                         output_dtype=data.dtype)))
                 with warnings.catch_warnings():
-                    # ignore 'The given NumPy array is not writable' warning
                     warnings.simplefilter("ignore")
                     data = torch.from_numpy(data)
 
@@ -1380,7 +1199,6 @@ class nnUNetTrainer(object):
                 prediction = predictor.predict_sliding_window_return_logits(data, text_token=tokens)
                 prediction = prediction.cpu()
 
-                # this needs to go into background processes
                 results.append(
                     segmentation_export_pool.starmap_async(
                         export_prediction_from_logits, (
@@ -1389,11 +1207,7 @@ class nnUNetTrainer(object):
                         )
                     )
                 )
-                # for debug purposes
-                # export_prediction(prediction_for_export, properties, self.configuration, self.plans, self.dataset_json,
-                #              output_filename_truncated, save_probabilities)
 
-                # if needed, export the softmax prediction for the next stage
                 if next_stages is not None:
                     for n in next_stages:
                         next_stage_config_manager = self.plans_manager.get_configuration(n)
@@ -1401,7 +1215,6 @@ class nnUNetTrainer(object):
                                                             next_stage_config_manager.data_identifier)
 
                         try:
-                            # we do this so that we can use load_case and do not have to hard code how loading training cases is implemented
                             tmp = nnUNetDataset(expected_preprocessed_folder, [k],
                                                 num_images_properties_loading_threshold=0)
                             d, s, p = tmp.load_case(k)
@@ -1415,8 +1228,6 @@ class nnUNetTrainer(object):
                         output_folder = join(self.output_folder_base, 'predicted_next_stage', n)
                         output_file = join(output_folder, k + '.npz')
 
-                        # resample_and_save(prediction, target_shape, output_file, self.plans_manager, self.configuration_manager, properties,
-                        #                   self.dataset_json)
                         results.append(segmentation_export_pool.starmap_async(
                             resample_and_save, (
                                 (prediction, target_shape, output_file, self.plans_manager,
@@ -1425,7 +1236,6 @@ class nnUNetTrainer(object):
                                  self.dataset_json),
                             )
                         ))
-                # if we don't barrier from time to time we will get nccl timeouts for large datasets. Yuck.
                 if self.is_ddp and i < last_barrier_at_idx and (i + 1) % 20 == 0:
                     dist.barrier()
 
@@ -1451,7 +1261,7 @@ class nnUNetTrainer(object):
 
         self.set_deep_supervision_enabled(False)
         compute_gaussian.cache_clear()
-    
+
 
     def run_training(self):
         self.on_train_start()
@@ -1476,134 +1286,6 @@ class nnUNetTrainer(object):
 
         self.on_train_end()
 
-    # def _split_report(rpt: str):
-    #     """
-
-
-
-    #     """
-
-    #     tokens = [t.strip() for t in rpt.split(',') if t.strip()]
-    #     if len(tokens) < 6:
-
-
-
-    #     sex        = tokens[0]                    # male / female
-    #     age        = tokens[1]                    # '59 years'
-    #     intent     = tokens[2]                    # definitive / postoperative adjuvant …
-    #     t_stage    = tokens[3]                    # cT3 / pT3 …
-    #     n_stage    = tokens[4]                    # N1 / N0 …
-
-
-    #     rest = tokens[5:]
-
-    #     size_regex = re.compile(r"\d+(\.\d+)?\s*(c|m)?m", re.IGNORECASE)
-
-
-    #         location   = rest[0]
-    #         size_token = None
-
-    #         maybe_size = rest[-1]
-    #         if size_regex.fullmatch(maybe_size.replace('㎝', 'cm')):
-    #             size_token = maybe_size
-    #             location   = ', '.join(rest[:-1])
-    #         else:
-    #             size_token = None
-
-
-
-    #     cond_sent  = f"Condition: {sex}, {age}"
-    #     stage_sent = f"Stage: {t_stage}, {n_stage}"
-    #     if size_token is not None:
-    #         loc_sent = f"Location: {location}; Size: {size_token}"
-    #     else:
-    #         loc_sent = f"Location: {location}"
-    #     intent_sent = f"Intent: {intent}"
-
-
-    # import re
-
-    # def _build_text_from_report(self, raw_text: str, fields_to_use: list, seg_token: str = "<SEG>") -> str:
-    #     """
-
-
-
-
-
-
-    #     """
-    #     rebuilt = None
-    #     if raw_text is None:
-    #         raw_text = ""
-
-    #     fields = None
-    #     if hasattr(self, "_parse_report") and callable(getattr(self, "_parse_report")):
-    #         try:
-    #             fields, _ = self._parse_report(raw_text)
-    #         except Exception as e:
-    #             print(f"[parse ERROR] text={repr(raw_text)} err={repr(e)}")
-
-    #     if fields is not None:
-    #         picked = []
-    #         for k in fields_to_use:
-    #             if k == 'size':
-    #                 if fields.get('size') is not None:
-    #                     picked.append(fields['size'])
-    #             else:
-    #                 if k in fields and fields[k] is not None:
-    #                     picked.append(fields[k])
-    #         rebuilt = ', '.join(picked) if picked else None
-
-    #     if rebuilt is None or rebuilt.strip() == "":
-    #         rebuilt = raw_text
-
-    #     return (rebuilt + f" {seg_token}").strip()
-
-
-    # def _parse_report(self, rpt: str):
-    #     """
-
-
-    #     sents:  list[4] = [cond_sent, stage_sent, loc_sent, intent_sent]
-    #     """
-    #     tokens = [t.strip() for t in rpt.split(',') if t.strip()]
-    #     if len(tokens) < 6:
-
-
-    #     sex     = tokens[0]      # male / female
-    #     age     = tokens[1]      # '59 years'
-    #     intent  = tokens[2]      # definitive / postoperative adjuvant …
-    #     t_stage = tokens[3]      # cT3 / pT3 …
-    #     n_stage = tokens[4]      # N1 / N0 …
-
-    #     rest = tokens[5:]
-
-    #     size_regex = re.compile(r"\d+(\.\d+)?\s*(?:c|m)?m", re.IGNORECASE)
-
-    #     if len(rest) == 1:
-    #         location   = rest[0]
-    #         size_token = None
-    #     else:
-    #         maybe_size = rest[-1].replace('㎝', 'cm')
-    #         if size_regex.fullmatch(maybe_size):
-    #             size_token = maybe_size
-    #             location   = ', '.join(rest[:-1])
-    #         else:
-    #             size_token = None
-    #             location   = ', '.join(rest)
-
-    #     cond_sent   = f"{sex}, {age}"
-    #     stage_sent  = f"{t_stage}, {n_stage}"
-    #     loc_sent    = f"{location}" if size_token is None else f"{location}, {size_token}"
-    #     intent_sent = f"{intent}"
-
-    #     fields = {
-    #         'sex': sex, 'age': age, 'intent': intent,
-    #         't_stage': t_stage, 'n_stage': n_stage,
-
-    #     }
-    #     sents = [cond_sent, stage_sent, loc_sent, intent_sent]
-    #     return fields, sents
 
     import re
 
@@ -1650,19 +1332,16 @@ class nnUNetTrainer(object):
             fields_to_use_set = set(fields_to_use)
 
             for k in fields_to_use:
-                # Merge t_stage / n_stage / stage into a single Stage field, emitted only once
                 if k in ("t_stage", "n_stage", "stage"):
                     if not used_stage:
                         stage_parts = []
 
-                        # If "stage" is used as a global switch, include both t_stage and n_stage
                         if "stage" in fields_to_use_set:
                             if fields.get("t_stage") is not None and str(fields["t_stage"]).strip() != "":
                                 stage_parts.append(fields["t_stage"])
                             if fields.get("n_stage") is not None and str(fields["n_stage"]).strip() != "":
                                 stage_parts.append(fields["n_stage"])
                         else:
-                            # Otherwise, strictly follow fields_to_use
                             if "t_stage" in fields_to_use_set and fields.get("t_stage") is not None and str(fields["t_stage"]).strip() != "":
                                 stage_parts.append(fields["t_stage"])
                             if "n_stage" in fields_to_use_set and fields.get("n_stage") is not None and str(fields["n_stage"]).strip() != "":
@@ -1674,7 +1353,6 @@ class nnUNetTrainer(object):
                         used_stage = True
                     continue
 
-                # Handle regular fields
                 if k in label_map:
                     v = fields.get(k)
                     if v is not None and str(v).strip() != "":
@@ -1713,7 +1391,6 @@ class nnUNetTrainer(object):
 
         sex = tokens[0]
 
-        # Keep digits only for age
         age_raw = tokens[1]
         m = re.search(r"\d+", age_raw)
         age = m.group(0) if m else age_raw.strip()
@@ -1724,7 +1401,6 @@ class nnUNetTrainer(object):
 
         rest = tokens[5:]
 
-        # Support mm / cm / ㎝, also forms without spaces such as 9.1cm
         size_regex = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm)", re.IGNORECASE)
 
         if len(rest) == 1:

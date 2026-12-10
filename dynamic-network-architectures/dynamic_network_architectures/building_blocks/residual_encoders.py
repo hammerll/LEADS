@@ -85,9 +85,6 @@ class ResidualEncoder(nn.Module):
 
         pool_op = get_matching_pool_op(conv_op, pool_type=pool_type) if pool_type != 'conv' else None
 
-        # build a stem, Todo maybe we need more flexibility for this in the future. For now, if you need a custom
-        #  stem you can just disable the stem and build your own.
-        #  THE STEM DOES NOT DO STRIDE/POOLING IN THIS IMPLEMENTATION
         if not disable_default_stem:
             if stem_channels is None:
                 stem_channels = features_per_stage[0]
@@ -97,7 +94,6 @@ class ResidualEncoder(nn.Module):
         else:
             self.stem = None
 
-        # now build the network
         stages = []
         for s in range(n_stages):
             stride_for_conv = strides[s] if pool_op is None else 1
@@ -121,7 +117,6 @@ class ResidualEncoder(nn.Module):
         self.strides = [maybe_convert_scalar_to_list(conv_op, i) for i in strides]
         self.return_skips = return_skips
 
-        # we store some things that a potential decoder needs
         self.conv_op = conv_op
         self.norm_op = norm_op
         self.norm_op_kwargs = norm_op_kwargs

@@ -62,7 +62,6 @@ class UNetDecoder(nn.Module):
         nonlin_kwargs = encoder.nonlin_kwargs if nonlin_kwargs is None else nonlin_kwargs
 
 
-        # we start with the bottleneck and work out way up
         stages = []
         transpconvs = []
         seg_layers = []
@@ -74,7 +73,6 @@ class UNetDecoder(nn.Module):
                 input_features_below, input_features_skip, stride_for_transpconv, stride_for_transpconv,
                 bias=conv_bias
             ))
-            # input features to conv is 2x input_features_skip (concat input_features_skip with transpconv output)
             stages.append(StackedConvBlocks(
                 n_conv_per_stage[s-1], encoder.conv_op, 2 * input_features_skip, input_features_skip,
                 encoder.kernel_sizes[-(s + 1)], 1,
@@ -88,9 +86,6 @@ class UNetDecoder(nn.Module):
                 nonlin_first
             ))
 
-            # we always build the deep supervision outputs so that we can always load parameters. If we don't do this
-            # then a model trained with deep_supervision=True could not easily be loaded at inference time where
-            # deep supervision is not needed. It's just a convenience thing
             seg_layers.append(encoder.conv_op(input_features_skip, num_classes, 1, 1, 0, bias=True))
 
         self.stages = nn.ModuleList(stages)
@@ -115,7 +110,6 @@ class UNetDecoder(nn.Module):
                 seg_outputs.append(self.seg_layers[-1](x))
             lres_input = x
 
-        # invert seg outputs so that the largest segmentation prediction is returned first
         seg_outputs = seg_outputs[::-1]
 
         if not self.deep_supervision:
@@ -130,25 +124,17 @@ class UNetDecoder(nn.Module):
         :param input_size:
         :return:
         """
-        # first we need to compute the skip sizes. Skip bottleneck because all output feature maps of our ops will at
-        # least have the size of the skip above that (therefore -1)
         skip_sizes = []
         for s in range(len(self.encoder.strides) - 1):
             skip_sizes.append([i // j for i, j in zip(input_size, self.encoder.strides[s])])
             input_size = skip_sizes[-1]
-        # print(skip_sizes)
 
         assert len(skip_sizes) == len(self.stages)
 
-        # our ops are the other way around, so let's match things up
         output = np.int64(0)
         for s in range(len(self.stages)):
-            # print(skip_sizes[-(s+1)], self.encoder.output_channels[-(s+2)])
-            # conv blocks
             output += self.stages[s].compute_conv_feature_map_size(skip_sizes[-(s+1)])
-            # trans conv
             output += np.prod([self.encoder.output_channels[-(s+2)], *skip_sizes[-(s+1)]], dtype=np.int64)
-            # segmentation
             if self.deep_supervision or (s == (len(self.stages) - 1)):
                 output += np.prod([self.num_classes, *skip_sizes[-(s+1)]], dtype=np.int64)
         return output

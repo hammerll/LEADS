@@ -27,7 +27,6 @@ class BasicBlockD(nn.Module):
                  stochastic_depth_p: float = 0.0,
                  squeeze_excitation: bool = False,
                  squeeze_excitation_reduction_ratio: float = 1. / 16,
-                 # todo wideresnet?
                  ):
         """
         This implementation follows ResNet-D:
@@ -73,12 +72,10 @@ class BasicBlockD(nn.Module):
 
         self.nonlin2 = nonlin(**nonlin_kwargs) if nonlin is not None else lambda x: x
 
-        # Stochastic Depth
         self.apply_stochastic_depth = False if stochastic_depth_p == 0.0 else True
         if self.apply_stochastic_depth:
             self.drop_path = DropPath(drop_prob=stochastic_depth_p)
 
-        # Squeeze Excitation
         self.apply_se = squeeze_excitation
         if self.apply_se:
             self.squeeze_excitation = SqueezeExcite(self.output_channels, conv_op,
@@ -116,11 +113,8 @@ class BasicBlockD(nn.Module):
                                                     "batch channel. Do not give input_size=(b, c, x, y(, z)). " \
                                                     "Give input_size=(x, y(, z))!"
         size_after_stride = [i // j for i, j in zip(input_size, self.stride)]
-        # conv1
         output_size_conv1 = np.prod([self.output_channels, *size_after_stride], dtype=np.int64)
-        # conv2
         output_size_conv2 = np.prod([self.output_channels, *size_after_stride], dtype=np.int64)
-        # skip conv (if applicable)
         if (self.input_channels != self.output_channels) or any([i != j for i, j in zip(input_size, size_after_stride)]):
             assert isinstance(self.skip, nn.Sequential)
             output_size_skip = np.prod([self.output_channels, *size_after_stride], dtype=np.int64)
@@ -198,12 +192,10 @@ class BottleneckD(nn.Module):
 
         self.nonlin3 = nonlin(**nonlin_kwargs) if nonlin is not None else lambda x: x
 
-        # Stochastic Depth
         self.apply_stochastic_depth = False if stochastic_depth_p == 0.0 else True
         if self.apply_stochastic_depth:
             self.drop_path = DropPath(drop_prob=stochastic_depth_p)
 
-        # Squeeze Excitation
         self.apply_se = squeeze_excitation
         if self.apply_se:
             self.squeeze_excitation = SqueezeExcite(self.output_channels, conv_op,
@@ -241,13 +233,9 @@ class BottleneckD(nn.Module):
                                                     "batch channel. Do not give input_size=(b, c, x, y(, z)). " \
                                                     "Give input_size=(x, y(, z))!"
         size_after_stride = [i // j for i, j in zip(input_size, self.stride)]
-        # conv1
         output_size_conv1 = np.prod([self.bottleneck_channels, *input_size], dtype=np.int64)
-        # conv2
         output_size_conv2 = np.prod([self.bottleneck_channels, *size_after_stride], dtype=np.int64)
-        # conv3
         output_size_conv3 = np.prod([self.output_channels, *size_after_stride], dtype=np.int64)
-        # skip conv (if applicable)
         if (self.input_channels != self.output_channels) or any([i != j for i, j in zip(input_size, size_after_stride)]):
             assert isinstance(self.skip, nn.Sequential)
             output_size_skip = np.prod([self.output_channels, *size_after_stride], dtype=np.int64)
