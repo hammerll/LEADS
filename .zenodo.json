@@ -1,0 +1,19 @@
+{
+  "title": "LEADS: core source code",
+  "description": "LEADS is a text-conditioned 3D segmentation model built on nnU-Net. This release contains selected network, clinical report processing, training, validation, and inference modules. It uses seven clinical fields, eight learnable context tokens, and cross-modal interaction at encoder stages 2 and above (zero-based). This is a core-source release, not a standalone installation or a complete end-to-end reproduction package. Supporting nnU-Net modules, matching preprocessing plans, pretrained models, and data must be supplied separately. Patient data, trained model weights, and preprocessing plans are not included.",
+  "creators": [
+    {
+      "name": "Yang, Long"
+    }
+  ],
+  "upload_type": "software",
+  "version": "1.0.0",
+  "access_right": "open",
+  "license": "Apache-2.0",
+  "keywords": [
+    "LEADS",
+    "medical image segmentation",
+    "text-conditioned segmentation",
+    "nnU-Net"
+  ]
+}

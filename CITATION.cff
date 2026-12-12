@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite this release."
+type: software
+title: "LEADS: core source code"
+authors:
+  - family-names: Yang
+    given-names: Long
+version: 1.0.0
+license: Apache-2.0
+repository-code: "https://github.com/hammerll/LEADS"
+url: "https://github.com/hammerll/LEADS/releases/tag/v1.0.0"
+abstract: >-
+  Selected core-source modules for LEADS, a text-conditioned 3D segmentation
+  model built on nnU-Net. Includes network, report processing, training,
+  validation, and inference code. Patient data, trained model weights,
+  and preprocessing plans are not included. This is not a standalone
+  installation or a complete end-to-end reproduction package.
+keywords:
+  - LEADS
+  - medical image segmentation
+  - text-conditioned segmentation
+  - nnU-Net
