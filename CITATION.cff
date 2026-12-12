@@ -6,6 +6,8 @@ authors:
   - family-names: Yang
     given-names: Long
 version: 1.0.0
+date-released: "2026-12-12"
+doi: "10.5281/zenodo.25124086"
 license: Apache-2.0
 repository-code: "https://github.com/hammerll/LEADS"
 url: "https://github.com/hammerll/LEADS/releases/tag/v1.0.0"

@@ -39,3 +39,11 @@ The network class is `dynamic_network_architectures.architectures.LEADS.PlainCon
 
 Apache License 2.0. See `LICENSE`. The implementation builds on nnU-Net and
 dynamic-network-architectures.
+
+## Citation
+
+Yang, L. (2026). LEADS: core source code (Version 1.0.0) [Software]. Zenodo.
+[https://doi.org/10.5281/zenodo.25124086](https://doi.org/10.5281/zenodo.25124086)
+
+This DOI identifies the archived `v1.0.0` source-code release. The `main` branch
+may contain later documentation updates.
